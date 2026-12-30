@@ -1,162 +1,128 @@
-\# 访问计数器 JS 函数 API 文档
+# 访问计数器 JS API 文档 v3.0
 
+## 概述
 
+前端 JavaScript API，支持独立访客追踪、页面级计数、SVG徽章等。
 
-\## 概述
+## VisitedCounter 类
 
-本文档描述用于访问计数器功能的前端 JavaScript 函数接口，包含函数功能、语法、参数、返回值及使用示例，方便开发者进行接口式调用。
+### 构造函数
 
+```javascript
+new VisitedCounter(options)
+```
 
+参数：
+- `baseUrl` (string): API基础路径，默认空
+- `apiKey` (string): API密钥，为空则不认证
+- `timeout` (number): 请求超时(ms)，默认10000
 
-\## 函数列表
+### 方法
 
+#### track(page) - 记录访问（推荐）
 
+带独立访客识别和冷却机制，同一访客15分钟内不重复计数。
 
-\### 1. visited\_read()
+```javascript
+const r = await visited.track(); // {count, unique, cooldown}
+const r = await visited.track('about'); // 指定页面
+```
 
+#### read(page) - 读取总访问数
 
+```javascript
+const count = await visited.read();
+```
 
-\#### 功能
+#### increase(page) - 增加计数（无冷却）
 
-获取当前访问计数器的数值（仅读取，不修改计数）
+```javascript
+const count = await visited.increase();
+```
 
+#### reset(value, page) - 重置计数
 
+```javascript
+await visited.reset(0);
+```
 
-\#### 语法async function visited\_read()
+#### stats(page) - 获取统计
 
-\#### 参数
+```javascript
+const stats = await visited.stats(); // {page, total, unique}
+```
 
-无参数
+#### daily(page, days) - 日统计
 
+```javascript
+const data = await visited.daily('default', 7); // [{date, total, unique}, ...]
+```
 
+#### pages() - 所有页面排名
 
-\#### 返回值
+```javascript
+const pages = await visited.pages(); // [{page, total, unique}, ...]
+```
 
-\- 类型：`Promise<number>`
+#### batch(operations, page) - 批量操作
 
-\- 说明：异步返回当前访问次数的整数数值
+```javascript
+const r = await visited.batch([
+    { type: 'increment' },
+    { type: 'set', value: 100 }
+]);
+```
 
+#### exportData(options) - 导出数据
 
+```javascript
+await visited.exportData({ type: 'daily', format: 'csv' }); // 下载CSV
+const data = await visited.exportData({ type: 'stats', format: 'json' });
+```
 
-\#### 异常
+#### logs(date, lines) - 查看日志
 
-\- 当请求失败时，Promise 会 reject 一个 `Error` 对象
+```javascript
+const logs = await visited.logs(null, 30);
+```
 
-\- 错误信息可通过 `error.message` 获取
+#### getPixelUrl(page) - 追踪像素URL
 
+```javascript
+const url = visited.getPixelUrl(); // pixel.php?p=default
+```
 
+#### getBadgeUrl(options) - SVG徽章URL
 
-\#### 示例// 示例 1: 使用 async/await
+```javascript
+const url = visited.getBadgeUrl({ page: 'home', type: 'total' });
+```
 
-try {
+## 兼容API
 
-&nbsp; const count = await visited\_read();
+```javascript
+visited_read()    // = visited.read()
+visited_increase() // = visited.increase()
+```
 
-&nbsp; console.log("当前访问次数:", count);
+## 默认实例
 
-} catch (error) {
+```javascript
+<script src="visited_op.js"></script>
+<script>
+  const r = await visited.track();
+  console.log(r.count, r.unique);
+</script>
+```
 
-&nbsp; console.error("获取失败:", error.message);
+## 嵌入徽章
 
-}
+```html
+<img src="badge.php?p=default" alt="visits">
+```
 
+## 追踪像素（绕过广告拦截）
 
-
-// 示例 2: 使用 .then()/.catch()
-
-visited\_read()
-
-&nbsp; .then(count => console.log("当前访问次数:", count))
-
-&nbsp; .catch(error => console.error("获取失败:", error.message));
-
----
-
-
-
-\### 2. visited\_increase()
-
-
-
-\#### 功能
-
-更新访问计数器（计数自增1）并返回最新数值
-
-
-
-\#### 语法async function visited\_increase()
-
-\#### 参数
-
-无参数
-
-
-
-\#### 返回值
-
-\- 类型：`Promise<number>`
-
-\- 说明：异步返回自增后的访问次数整数数值
-
-
-
-\#### 异常
-
-\- 当请求失败时，Promise 会 reject 一个 `Error` 对象
-
-\- 错误信息可通过 `error.message` 获取
-
-
-
-\#### 示例// 示例 1: 使用 async/await
-
-try {
-
-&nbsp; const newCount = await visited\_increase();
-
-&nbsp; console.log("更新后访问次数:", newCount);
-
-} catch (error) {
-
-&nbsp; console.error("更新失败:", error.message);
-
-}
-
-
-
-// 示例 2: 使用 .then()/.catch()
-
-visited\_increase()
-
-&nbsp; .then(newCount => console.log("更新后访问次数:", newCount))
-
-&nbsp; .catch(error => console.error("更新失败:", error.message));
-
-\## 使用说明
-
-
-
-\### 引入方式
-
-需在页面中引入包含这些函数的 JS 文件：<script src="visited\_op.js"></script>
-
-\### 调用条件
-
-\- 浏览器需支持 ES6 及以上语法（主流现代浏览器均支持）
-
-\- 函数需在 DOM 加载完成后调用（建议放在 `DOMContentLoaded` 事件中）
-
-
-
-\### 注意事项
-
-1\. 所有函数均为异步函数，必须使用 `await` 或 `.then()` 处理返回结果
-
-2\. `visited\_increase()` 调用会使计数永久增加，需根据业务场景合理使用
-
-3\. 确保 JS 文件路径正确，否则会导致函数未定义错误
-
-4\. 若出现跨域问题，需后端配合配置 CORS 策略
-
-
-
+```html
+<img src="pixel.php?p=default" width="1" height="1" style="display:none">
+```

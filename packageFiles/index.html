@@ -1,94 +1,708 @@
+<?php
+require_once __DIR__ . '/Autoloader.php';
+
+$auth = Auth::getInstance();
+
+// 处理登录请求
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['username'], $_POST['password'])) {
+    // 验证CSRF Token
+    $csrfToken = $_POST['csrf_token'] ?? '';
+    if (!$auth->validateCsrfToken($csrfToken)) {
+        $auth->showLoginPage('无效的请求，请重试');
+    }
+    $auth->login($_POST['username'], $_POST['password']);
+}
+
+// 检查认证
+if ($auth->isAuthRequired() && !$auth->isLoggedIn()) {
+    $auth->showLoginPage('请输入正确的用户名和密码');
+}
+
+// 生成CSRF Token供页面使用
+$csrfToken = $auth->generateCsrfToken();
+?>
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>visited数据</title>
+    <title>访问计数器 - 管理面板</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
+    <style>
+        .loading { opacity: 0.5; pointer-events: none; }
+        .fade-in { animation: fadeIn 0.3s ease-in; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
+        .tab-active { border-bottom: 2px solid #3b82f6; color: #3b82f6; }
+        .code-block { background: #1e293b; color: #e2e8f0; border-radius: 0.5rem; padding: 1rem; font-family: monospace; font-size: 0.85rem; overflow-x: auto; }
+
+        /* Responsive table */
+        .table-responsive { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .table-responsive table { min-width: 500px; }
+
+        /* Dark mode styles */
+        .dark { background-color: #1a1a2e; color: #e0e0e0; }
+        .dark .bg-white { background-color: #16213e; }
+        .dark .bg-gray-100 { background-color: #1a1a2e; }
+        .dark .text-gray-800 { color: #e0e0e0; }
+        .dark .text-gray-600 { color: #a0a0a0; }
+        .dark .text-gray-500 { color: #808080; }
+        .dark .text-gray-400 { color: #606060; }
+        .dark .border-gray-200 { border-color: #2a2a4a; }
+        .dark .shadow-md { box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.3); }
+        .dark .bg-blue-50 { background-color: #1e3a5f; }
+        .dark .bg-green-50 { background-color: #1e4d3f; }
+        .dark .bg-yellow-50 { background-color: #4d3f1e; }
+        .dark .bg-purple-50 { background-color: #3f1e4d; }
+        .dark .bg-red-50 { background-color: #4d1e1e; }
+        .dark .bg-indigo-50 { background-color: #1e1e4d; }
+        .dark .bg-orange-50 { background-color: #4d2e1e; }
+        .dark input, .dark select, .dark textarea { background-color: #2a2a4a; border-color: #3a3a5a; color: #e0e0e0; }
+        .dark .code-block { background-color: #0d1117; }
+
+        /* Mobile optimizations */
+        @media (max-width: 640px) {
+            .tab-btn { padding: 0.5rem 0.75rem; font-size: 0.75rem; }
+            .stat-card { padding: 0.75rem; }
+            .stat-value { font-size: 1.5rem; }
+        }
+    </style>
 </head>
-<body class="bg-gray-100 min-h-screen p-8">
-    <div class="max-w-md mx-auto bg-white p-6 rounded-lg shadow-md">
-        <h1 class="text-2xl font-bold mb-6 text-center text-gray-800">visited数据</h1>
-        
-        <div class="mb-8">
-            <h2 class="text-lg font-semibold mb-2 text-gray-700">当前访问次数:</h2>
-            <div id="currentCount" class="text-3xl font-mono bg-gray-100 p-3 rounded text-center">
-                加载中...
+<body class="bg-gray-100 min-h-screen p-4 md:p-8 transition-colors duration-300">
+    <div class="max-w-4xl mx-auto">
+
+        <!-- 头部 -->
+        <div class="bg-white p-6 rounded-lg shadow-md mb-6">
+            <div class="flex justify-between items-center">
+                <div>
+                    <h1 class="text-2xl font-bold text-gray-800 mb-2">
+                        <i class="fa fa-bar-chart mr-2"></i>访问计数器
+                    </h1>
+                    <p class="text-gray-500 text-sm">独立访客追踪 / 页面级统计 / SVG徽章</p>
+                </div>
+                <div class="flex items-center gap-4">
+                    <div class="text-right">
+                        <div id="realtimeStatus" class="flex items-center text-sm text-gray-500">
+                            <span id="statusDot" class="w-2 h-2 rounded-full bg-gray-400 mr-2"></span>
+                            <span id="statusText">未连接</span>
+                        </div>
+                        <div id="onlineVisitors" class="text-lg font-semibold text-blue-600 mt-1">-</div>
+                        <div class="text-xs text-gray-400">在线访客</div>
+                    </div>
+                    <button id="themeToggle" class="p-2 rounded-lg hover:bg-gray-100 transition-colors" title="切换主题">
+                        <i class="fa fa-moon-o text-gray-600"></i>
+                    </button>
+                </div>
             </div>
         </div>
-        
-        <div class="flex gap-4">
-            <button id="updateBtn" class="flex-1 bg-blue-500 hover:bg-blue-600 text-white py-2 px-4 rounded transition duration-300">
-                <i class="fa fa-plus-circle mr-2"></i>更新计数
-            </button>
-            <button id="refreshBtn" class="flex-1 bg-green-500 hover:bg-green-600 text-white py-2 px-4 rounded transition duration-300">
-                <i class="fa fa-refresh mr-2"></i>刷新计数
-            </button>
+
+        <!-- 标签页 -->
+        <div class="bg-white rounded-lg shadow-md mb-6">
+            <div class="flex border-b overflow-x-auto">
+                <button class="tab-btn tab-active px-4 py-3 text-sm font-medium whitespace-nowrap" data-tab="dashboard">
+                    <i class="fa fa-dashboard mr-1"></i>仪表盘
+                </button>
+                <button class="tab-btn px-4 py-3 text-sm font-medium text-gray-500 whitespace-nowrap" data-tab="pages">
+                    <i class="fa fa-file-o mr-1"></i>页面统计
+                </button>
+                <button class="tab-btn px-4 py-3 text-sm font-medium text-gray-500 whitespace-nowrap" data-tab="charts">
+                    <i class="fa fa-line-chart mr-1"></i>趋势图表
+                </button>
+                <button class="tab-btn px-4 py-3 text-sm font-medium text-gray-500 whitespace-nowrap" data-tab="tools">
+                    <i class="fa fa-wrench mr-1"></i>工具
+                </button>
+                <button class="tab-btn px-4 py-3 text-sm font-medium text-gray-500 whitespace-nowrap" data-tab="embed">
+                    <i class="fa fa-code mr-1"></i>嵌入代码
+                </button>
+                <button class="tab-btn px-4 py-3 text-sm font-medium text-gray-500 whitespace-nowrap" data-tab="cache">
+                    <i class="fa fa-database mr-1"></i>缓存
+                </button>
+                <button class="tab-btn px-4 py-3 text-sm font-medium text-gray-500 whitespace-nowrap" data-tab="backup">
+                    <i class="fa fa-cloud-upload mr-1"></i>备份
+                </button>
+            </div>
+
+            <!-- 仪表盘 -->
+            <div id="tab-dashboard" class="tab-content p-4 md:p-6">
+                <div class="grid grid-cols-2 gap-3 md:gap-6 mb-4 md:mb-6">
+                    <div class="stat-card bg-blue-50 p-3 md:p-6 rounded-lg text-center">
+                        <div class="text-xs md:text-sm text-gray-600 mb-1">总访问次数</div>
+                        <div id="totalCount" class="stat-value text-2xl md:text-4xl font-bold text-blue-600">-</div>
+                    </div>
+                    <div class="stat-card bg-green-50 p-3 md:p-6 rounded-lg text-center">
+                        <div class="text-xs md:text-sm text-gray-600 mb-1">独立访客数</div>
+                        <div id="uniqueCount" class="stat-value text-2xl md:text-4xl font-bold text-green-600">-</div>
+                    </div>
+                </div>
+                <div class="flex gap-3 flex-wrap">
+                    <button id="trackBtn" class="bg-blue-500 hover:bg-blue-600 text-white py-2 px-4 rounded transition">
+                        <i class="fa fa-plus-circle mr-1"></i>记录访问
+                    </button>
+                    <button id="refreshBtn" class="bg-green-500 hover:bg-green-600 text-white py-2 px-4 rounded transition">
+                        <i class="fa fa-refresh mr-1"></i>刷新
+                    </button>
+                    <button id="resetBtn" class="bg-yellow-500 hover:bg-yellow-600 text-white py-2 px-4 rounded transition">
+                        <i class="fa fa-undo mr-1"></i>重置
+                    </button>
+                </div>
+                <div id="message" class="mt-4 text-center text-sm"></div>
+            </div>
+
+            <!-- 页面统计 -->
+            <div id="tab-pages" class="tab-content p-6 hidden">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-lg font-semibold">所有页面统计</h2>
+                    <button id="refreshPagesBtn" class="bg-blue-500 hover:bg-blue-600 text-white py-1 px-3 rounded text-sm">
+                        <i class="fa fa-refresh mr-1"></i>刷新
+                    </button>
+                </div>
+                <div id="pagesContent" class="overflow-x-auto">
+                    <p class="text-gray-500">加载中...</p>
+                </div>
+            </div>
+
+            <!-- 趋势图表 -->
+            <div id="tab-charts" class="tab-content p-6 hidden">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-lg font-semibold">访问趋势</h2>
+                    <select id="chartDays" class="border rounded px-3 py-1 text-sm">
+                        <option value="7">最近7天</option>
+                        <option value="14">最近14天</option>
+                        <option value="30" selected>最近30天</option>
+                    </select>
+                </div>
+                <div class="mb-6">
+                    <canvas id="dailyChart" height="200"></canvas>
+                </div>
+                <div id="dailyStatsTable"></div>
+            </div>
+
+            <!-- 工具 -->
+            <div id="tab-tools" class="tab-content p-6 hidden">
+                <h2 class="text-lg font-semibold mb-4">批量操作</h2>
+                <div class="flex gap-3 mb-6 flex-wrap">
+                    <select id="batchOp" class="border rounded px-3 py-2">
+                        <option value="increment">增加</option>
+                        <option value="decrement">减少</option>
+                        <option value="set">设置为</option>
+                    </select>
+                    <input id="batchVal" type="number" placeholder="值" class="border rounded px-3 py-2 w-24 hidden">
+                    <input id="batchCount" type="number" placeholder="次数" value="1" min="1" max="100" class="border rounded px-3 py-2 w-24">
+                    <button id="batchBtn" class="bg-indigo-500 hover:bg-indigo-600 text-white py-2 px-4 rounded">
+                        <i class="fa fa-play mr-1"></i>执行
+                    </button>
+                </div>
+                <div id="batchResult" class="text-sm mb-6"></div>
+
+                <h2 class="text-lg font-semibold mb-4">数据导出</h2>
+                <div class="flex gap-3 flex-wrap">
+                    <button onclick="exportData('stats','json')" class="bg-gray-600 hover:bg-gray-700 text-white py-2 px-4 rounded">
+                        <i class="fa fa-download mr-1"></i>统计 JSON
+                    </button>
+                    <button onclick="exportData('daily','json')" class="bg-gray-600 hover:bg-gray-700 text-white py-2 px-4 rounded">
+                        <i class="fa fa-download mr-1"></i>日统计 JSON
+                    </button>
+                    <button onclick="exportData('daily','csv')" class="bg-gray-600 hover:bg-gray-700 text-white py-2 px-4 rounded">
+                        <i class="fa fa-file-excel-o mr-1"></i>日统计 CSV
+                    </button>
+                </div>
+
+                <h2 class="text-lg font-semibold mb-4 mt-6">日志</h2>
+                <div id="logsContent" class="code-block max-h-48 overflow-y-auto text-xs">加载中...</div>
+                <button id="refreshLogsBtn" class="mt-2 bg-gray-500 hover:bg-gray-600 text-white py-1 px-3 rounded text-sm">
+                    <i class="fa fa-refresh mr-1"></i>刷新日志
+                </button>
+            </div>
+
+            <!-- 嵌入代码 -->
+            <div id="tab-embed" class="tab-content p-6 hidden">
+                <h2 class="text-lg font-semibold mb-4">嵌入方式</h2>
+
+                <h3 class="font-medium mb-2 mt-4">1. SVG 徽章</h3>
+                <div class="mb-2">
+                    <img id="badgePreview" src="" alt="badge" class="inline-block">
+                </div>
+                <div class="code-block text-xs mb-4" id="badgeCode"></div>
+
+                <h3 class="font-medium mb-2 mt-4">2. 追踪像素（绕过广告拦截）</h3>
+                <div class="code-block text-xs mb-4" id="pixelCode"></div>
+
+                <h3 class="font-medium mb-2 mt-4">3. JavaScript API</h3>
+                <div class="code-block text-xs mb-4" id="jsCode"></div>
+            </div>
+
+            <!-- 缓存管理 -->
+            <div id="tab-cache" class="tab-content p-6 hidden">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-lg font-semibold">缓存管理</h2>
+                    <button id="refreshCacheBtn" class="bg-blue-500 hover:bg-blue-600 text-white py-1 px-3 rounded text-sm">
+                        <i class="fa fa-refresh mr-1"></i>刷新
+                    </button>
+                </div>
+
+                <div id="cacheStats" class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                    <div class="bg-blue-50 p-4 rounded-lg text-center">
+                        <div class="text-sm text-gray-600 mb-1">命中率</div>
+                        <div id="cacheHitRate" class="text-2xl font-bold text-blue-600">-</div>
+                    </div>
+                    <div class="bg-green-50 p-4 rounded-lg text-center">
+                        <div class="text-sm text-gray-600 mb-1">命中次数</div>
+                        <div id="cacheHits" class="text-2xl font-bold text-green-600">-</div>
+                    </div>
+                    <div class="bg-yellow-50 p-4 rounded-lg text-center">
+                        <div class="text-sm text-gray-600 mb-1">未命中</div>
+                        <div id="cacheMisses" class="text-2xl font-bold text-yellow-600">-</div>
+                    </div>
+                    <div class="bg-purple-50 p-4 rounded-lg text-center">
+                        <div class="text-sm text-gray-600 mb-1">写入次数</div>
+                        <div id="cacheWrites" class="text-2xl font-bold text-purple-600">-</div>
+                    </div>
+                </div>
+
+                <div class="flex gap-3 flex-wrap">
+                    <button id="clearCacheBtn" class="bg-red-500 hover:bg-red-600 text-white py-2 px-4 rounded">
+                        <i class="fa fa-trash mr-1"></i>清除缓存
+                    </button>
+                    <button id="cleanupCacheBtn" class="bg-orange-500 hover:bg-orange-600 text-white py-2 px-4 rounded">
+                        <i class="fa fa-broom mr-1"></i>清理过期
+                    </button>
+                </div>
+                <div id="cacheMessage" class="mt-4 text-center text-sm"></div>
+            </div>
+
+            <!-- 备份管理 -->
+            <div id="tab-backup" class="tab-content p-6 hidden">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-lg font-semibold">备份管理</h2>
+                    <button id="refreshBackupBtn" class="bg-blue-500 hover:bg-blue-600 text-white py-1 px-3 rounded text-sm">
+                        <i class="fa fa-refresh mr-1"></i>刷新
+                    </button>
+                </div>
+
+                <div id="backupStats" class="grid grid-cols-2 md:grid-cols-3 gap-4 mb-6">
+                    <div class="bg-blue-50 p-4 rounded-lg text-center">
+                        <div class="text-sm text-gray-600 mb-1">备份数量</div>
+                        <div id="backupCount" class="text-2xl font-bold text-blue-600">-</div>
+                    </div>
+                    <div class="bg-green-50 p-4 rounded-lg text-center">
+                        <div class="text-sm text-gray-600 mb-1">总大小</div>
+                        <div id="backupSize" class="text-2xl font-bold text-green-600">-</div>
+                    </div>
+                    <div class="bg-purple-50 p-4 rounded-lg text-center">
+                        <div class="text-sm text-gray-600 mb-1">保留天数</div>
+                        <div id="backupRetention" class="text-2xl font-bold text-purple-600">-</div>
+                    </div>
+                </div>
+
+                <div class="flex gap-3 mb-6 flex-wrap">
+                    <button id="createBackupBtn" class="bg-blue-500 hover:bg-blue-600 text-white py-2 px-4 rounded">
+                        <i class="fa fa-plus mr-1"></i>创建备份
+                    </button>
+                    <button id="cleanupBackupBtn" class="bg-orange-500 hover:bg-orange-600 text-white py-2 px-4 rounded">
+                        <i class="fa fa-broom mr-1"></i>清理过期
+                    </button>
+                </div>
+
+                <h3 class="font-semibold mb-3">备份列表</h3>
+                <div id="backupList" class="overflow-x-auto">
+                    <p class="text-gray-500">加载中...</p>
+                </div>
+                <div id="backupMessage" class="mt-4 text-center text-sm"></div>
+            </div>
         </div>
-        
-        <div id="message" class="mt-4 text-center text-sm"></div>
     </div>
 
     <script src="visited_op.js"></script>
     <script>
-        // 显示计数并格式化
-        function displayCount(count, elementId) {
-            const element = document.getElementById(elementId);
-            element.textContent = count;
-        }
-        
-        // 显示消息
-        function showMessage(text, isError = false) {
-            const messageEl = document.getElementById('message');
-            messageEl.textContent = text;
-            messageEl.className = `mt-4 text-center text-sm ${isError ? 'text-red-500' : 'text-green-500'}`;
-            
-            // 3秒后清除消息
-            setTimeout(() => {
-                messageEl.textContent = '';
-                messageEl.className = 'mt-4 text-center text-sm';
-            }, 3000);
-        }
-        
-        // 页面加载时获取当前计数
-        // 页面加载时获取当前计数
-async function loadInitialCount() {
-    try {
-        const count = await visited_read();  // 修正函数名
-        displayCount(count, 'currentCount');
-    } catch (error) {
-        document.getElementById('currentCount').textContent = '获取失败';
-        showMessage('无法获取计数: ' + error.message, true);
-    }
-}
+        let chart = null;
 
-// 绑定按钮事件
-document.addEventListener('DOMContentLoaded', () => {
-    loadInitialCount();
-    
-    // 更新计数按钮
-    document.getElementById('updateBtn').addEventListener('click', async () => {
-        try {
-            const newCount = await visited_increase();  // 修正函数名
-            displayCount(newCount, 'currentCount');
-            showMessage('计数已更新');
-        } catch (error) {
-            showMessage('更新失败: ' + error.message, true);
+        function showMessage(text, isError = false) {
+            const el = document.getElementById('message');
+            el.innerHTML = `<div class="fade-in ${isError ? 'text-red-500' : 'text-green-500'}">
+                <i class="fa ${isError ? 'fa-exclamation-circle' : 'fa-check-circle'} mr-1"></i>${text}
+            </div>`;
+            setTimeout(() => el.innerHTML = '', 3000);
         }
-    });
-    
-    // 刷新计数按钮
-    document.getElementById('refreshBtn').addEventListener('click', async () => {
-        try {
-            const count = await visited_read();  // 修正函数名
-            displayCount(count, 'currentCount');
-            showMessage('计数已刷新');
-        } catch (error) {
-            showMessage('刷新失败: ' + error.message, true);
+
+        // Tab switching
+        document.querySelectorAll('.tab-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.tab-btn').forEach(b => { b.classList.remove('tab-active'); b.classList.add('text-gray-500'); });
+                btn.classList.add('tab-active'); btn.classList.remove('text-gray-500');
+                document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
+                document.getElementById('tab-' + btn.dataset.tab).classList.remove('hidden');
+
+                if (btn.dataset.tab === 'charts') loadChart();
+                if (btn.dataset.tab === 'pages') loadPages();
+                if (btn.dataset.tab === 'embed') loadEmbed();
+                if (btn.dataset.tab === 'cache') loadCacheStats();
+                if (btn.dataset.tab === 'backup') loadBackupStats();
+            });
+        });
+
+        // Load dashboard stats
+        async function loadStats() {
+            try {
+                const stats = await visited.stats();
+                document.getElementById('totalCount').textContent = stats.total.toLocaleString();
+                document.getElementById('uniqueCount').textContent = stats.unique.toLocaleString();
+            } catch (e) {
+                document.getElementById('totalCount').textContent = '错误';
+                showMessage('加载失败: ' + e.message, true);
+            }
         }
-    });
-});
+
+        // Track visit
+        async function trackVisit() {
+            try {
+                const r = await visited.track();
+                document.getElementById('totalCount').textContent = r.count.toLocaleString();
+                document.getElementById('uniqueCount').textContent = r.unique.toLocaleString();
+                showMessage(r.cooldown ? '冷却期内，未重复计数' : '访问已记录');
+            } catch (e) {
+                showMessage('记录失败: ' + e.message, true);
+            }
+        }
+
+        // Load chart
+        async function loadChart() {
+            const days = parseInt(document.getElementById('chartDays').value);
+            try {
+                const daily = await visited.daily('default', days);
+                const labels = daily.map(d => d.date.slice(5));
+                const totals = daily.map(d => d.total);
+                const uniques = daily.map(d => d.unique);
+
+                if (chart) chart.destroy();
+                chart = new Chart(document.getElementById('dailyChart'), {
+                    type: 'line',
+                    data: {
+                        labels,
+                        datasets: [
+                            { label: '总访问', data: totals, borderColor: '#3b82f6', backgroundColor: 'rgba(59,130,246,0.1)', fill: true, tension: 0.3 },
+                            { label: '独立访客', data: uniques, borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.1)', fill: true, tension: 0.3 },
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: { y: { beginAtZero: true } }
+                    }
+                });
+
+                let html = '<div class="table-responsive"><table class="w-full text-sm mt-4"><thead><tr class="border-b"><th class="text-left py-2">日期</th><th class="text-right">总访问</th><th class="text-right">独立访客</th></tr></thead><tbody>';
+                daily.forEach(d => { html += `<tr class="border-b"><td class="py-1">${d.date}</td><td class="text-right">${d.total}</td><td class="text-right">${d.unique}</td></tr>`; });
+                html += '</tbody></table></div>';
+                document.getElementById('dailyStatsTable').innerHTML = html;
+            } catch (e) {
+                document.getElementById('dailyStatsTable').innerHTML = `<p class="text-red-500">加载失败: ${e.message}</p>`;
+            }
+        }
+
+        // Load pages
+        async function loadPages() {
+            try {
+                const pages = await visited.pages();
+                if (pages.length === 0) {
+                    document.getElementById('pagesContent').innerHTML = '<p class="text-gray-500">暂无页面数据</p>';
+                    return;
+                }
+                let html = '<div class="table-responsive"><table class="w-full text-sm"><thead><tr class="border-b"><th class="text-left py-2">#</th><th class="text-left">页面</th><th class="text-right">总访问</th><th class="text-right">独立访客</th></tr></thead><tbody>';
+                pages.forEach((p, i) => { html += `<tr class="border-b"><td class="py-1">${i+1}</td><td>${p.page}</td><td class="text-right">${p.total}</td><td class="text-right">${p.unique}</td></tr>`; });
+                html += '</tbody></table></div>';
+                document.getElementById('pagesContent').innerHTML = html;
+            } catch (e) {
+                document.getElementById('pagesContent').innerHTML = `<p class="text-red-500">加载失败: ${e.message}</p>`;
+            }
+        }
+
+        // Load embed codes
+        function loadEmbed() {
+            const origin = window.location.origin;
+            const base = window.location.pathname.replace(/\/[^\/]*$/, '');
+
+            const badgeUrl = `${origin}${base}/badge.php?p=default`;
+            document.getElementById('badgePreview').src = badgeUrl;
+            document.getElementById('badgeCode').textContent = `<img src="${badgeUrl}" alt="visits">`;
+
+            const pixelUrl = `${origin}${base}/pixel.php?p=default`;
+            document.getElementById('pixelCode').textContent = `<img src="${pixelUrl}" width="1" height="1" style="display:none">`;
+
+            document.getElementById('jsCode').textContent =
+`<script src="${base}/visited_op.js"><\/script>
+<script>
+  visited.track().then(r => console.log('Visits:', r.count, 'Unique:', r.unique));
+<\/script>`;
+        }
+
+        // Export
+        async function exportData(type, format) {
+            try { await visited.exportData({ type, format }); }
+            catch (e) { showMessage('导出失败: ' + e.message, true); }
+        }
+
+        // Load logs
+        async function loadLogs() {
+            try {
+                const logs = await visited.logs(null, 30);
+                document.getElementById('logsContent').textContent = logs.length ? logs.join('\n') : '暂无日志';
+            } catch (e) {
+                document.getElementById('logsContent').textContent = '加载失败: ' + e.message;
+            }
+        }
+
+        // Load cache stats
+        async function loadCacheStats() {
+            try {
+                const stats = await visited.cacheStats();
+                document.getElementById('cacheHitRate').textContent = stats.hit_rate + '%';
+                document.getElementById('cacheHits').textContent = stats.hits.toLocaleString();
+                document.getElementById('cacheMisses').textContent = stats.misses.toLocaleString();
+                document.getElementById('cacheWrites').textContent = stats.writes.toLocaleString();
+            } catch (e) {
+                showCacheMessage('加载失败: ' + e.message, true);
+            }
+        }
+
+        function showCacheMessage(text, isError = false) {
+            const el = document.getElementById('cacheMessage');
+            el.innerHTML = `<div class="fade-in ${isError ? 'text-red-500' : 'text-green-500'}">
+                <i class="fa ${isError ? 'fa-exclamation-circle' : 'fa-check-circle'} mr-1"></i>${text}
+            </div>`;
+            setTimeout(() => el.innerHTML = '', 3000);
+        }
+
+        // Load backup stats
+        async function loadBackupStats() {
+            try {
+                const stats = await visited.backupStats();
+                document.getElementById('backupCount').textContent = stats.count;
+                document.getElementById('backupSize').textContent = stats.total_size_formatted;
+                document.getElementById('backupRetention').textContent = stats.retention_days + '天';
+                loadBackupList();
+            } catch (e) {
+                showBackupMessage('加载失败: ' + e.message, true);
+            }
+        }
+
+        // Load backup list
+        async function loadBackupList() {
+            try {
+                const backups = await visited.backupList();
+                const container = document.getElementById('backupList');
+
+                if (backups.length === 0) {
+                    container.innerHTML = '<p class="text-gray-500">暂无备份</p>';
+                    return;
+                }
+
+                let html = '<div class="table-responsive"><table class="w-full text-sm"><thead><tr class="border-b">';
+                html += '<th class="text-left py-2">文件名</th><th class="text-right">大小</th><th class="text-right">创建时间</th><th class="text-right">操作</th>';
+                html += '</tr></thead><tbody>';
+
+                backups.forEach(b => {
+                    const date = new Date(b.created_at * 1000).toLocaleString('zh-CN');
+                    const size = formatBytes(b.size);
+                    html += `<tr class="border-b">
+                        <td class="py-2">${b.file}</td>
+                        <td class="text-right">${size}</td>
+                        <td class="text-right">${date}</td>
+                        <td class="text-right">
+                            <button onclick="restoreBackup('${b.file}')" class="text-blue-500 hover:text-blue-700 mr-2" title="恢复">
+                                <i class="fa fa-undo"></i>
+                            </button>
+                            <button onclick="deleteBackup('${b.file}')" class="text-red-500 hover:text-red-700" title="删除">
+                                <i class="fa fa-trash"></i>
+                            </button>
+                        </td>
+                    </tr>`;
+                });
+
+                html += '</tbody></table></div>';
+                container.innerHTML = html;
+            } catch (e) {
+                document.getElementById('backupList').innerHTML = `<p class="text-red-500">加载失败: ${e.message}</p>`;
+            }
+        }
+
+        function formatBytes(bytes) {
+            const units = ['B', 'KB', 'MB', 'GB'];
+            let i = 0;
+            while (bytes >= 1024 && i < units.length - 1) {
+                bytes /= 1024;
+                i++;
+            }
+            return Math.round(bytes * 100) / 100 + ' ' + units[i];
+        }
+
+        function showBackupMessage(text, isError = false) {
+            const el = document.getElementById('backupMessage');
+            el.innerHTML = `<div class="fade-in ${isError ? 'text-red-500' : 'text-green-500'}">
+                <i class="fa ${isError ? 'fa-exclamation-circle' : 'fa-check-circle'} mr-1"></i>${text}
+            </div>`;
+            setTimeout(() => el.innerHTML = '', 3000);
+        }
+
+        async function restoreBackup(file) {
+            if (!confirm(`确定恢复备份 ${file}？当前数据将被覆盖。`)) return;
+            try {
+                const result = await visited.backupRestore(file);
+                showBackupMessage(result.message);
+                loadStats();
+            } catch (e) {
+                showBackupMessage('恢复失败: ' + e.message, true);
+            }
+        }
+
+        async function deleteBackup(file) {
+            if (!confirm(`确定删除备份 ${file}？`)) return;
+            try {
+                const result = await visited.backupDelete(file);
+                showBackupMessage(result.message);
+                loadBackupStats();
+            } catch (e) {
+                showBackupMessage('删除失败: ' + e.message, true);
+            }
+        }
+
+        // Init
+        document.addEventListener('DOMContentLoaded', () => {
+            loadStats();
+            initRealtime();
+            initTheme();
+
+            document.getElementById('trackBtn').addEventListener('click', trackVisit);
+            document.getElementById('refreshBtn').addEventListener('click', loadStats);
+            document.getElementById('resetBtn').addEventListener('click', async () => {
+                if (!confirm('确定重置计数为0？')) return;
+                try { await visited.reset(0); loadStats(); showMessage('已重置'); }
+                catch (e) { showMessage('重置失败: ' + e.message, true); }
+            });
+
+            document.getElementById('batchOp').addEventListener('change', e => {
+                document.getElementById('batchVal').classList.toggle('hidden', e.target.value !== 'set');
+            });
+            document.getElementById('batchBtn').addEventListener('click', async () => {
+                const op = document.getElementById('batchOp').value;
+                const count = parseInt(document.getElementById('batchCount').value) || 1;
+                const val = parseInt(document.getElementById('batchVal').value) || 0;
+                const ops = Array(count).fill(null).map(() => ({ type: op, value: val }));
+                try {
+                    const r = await visited.batch(ops);
+                    document.getElementById('batchResult').innerHTML = `<span class="text-green-600"><i class="fa fa-check mr-1"></i>完成，当前: ${r.count}</span>`;
+                    loadStats();
+                } catch (e) {
+                    document.getElementById('batchResult').innerHTML = `<span class="text-red-500">${e.message}</span>`;
+                }
+            });
+
+            document.getElementById('chartDays').addEventListener('change', loadChart);
+            document.getElementById('refreshPagesBtn').addEventListener('click', loadPages);
+            document.getElementById('refreshLogsBtn').addEventListener('click', loadLogs);
+
+            // Cache management
+            document.getElementById('refreshCacheBtn').addEventListener('click', loadCacheStats);
+            document.getElementById('clearCacheBtn').addEventListener('click', async () => {
+                if (!confirm('确定清除所有缓存？')) return;
+                try {
+                    const result = await visited.cacheClear();
+                    showCacheMessage(result.message);
+                    loadCacheStats();
+                } catch (e) {
+                    showCacheMessage('清除失败: ' + e.message, true);
+                }
+            });
+            document.getElementById('cleanupCacheBtn').addEventListener('click', async () => {
+                try {
+                    const removed = await visited.cacheCleanup();
+                    showCacheMessage(`已清理 ${removed} 个过期缓存`);
+                    loadCacheStats();
+                } catch (e) {
+                    showCacheMessage('清理失败: ' + e.message, true);
+                }
+            });
+
+            // Backup management
+            document.getElementById('refreshBackupBtn').addEventListener('click', loadBackupStats);
+            document.getElementById('createBackupBtn').addEventListener('click', async () => {
+                try {
+                    const result = await visited.backup();
+                    showBackupMessage(result.message);
+                    loadBackupStats();
+                } catch (e) {
+                    showBackupMessage('创建失败: ' + e.message, true);
+                }
+            });
+            document.getElementById('cleanupBackupBtn').addEventListener('click', async () => {
+                try {
+                    const removed = await visited.backupCleanup();
+                    showBackupMessage(`已清理 ${removed} 个过期备份`);
+                    loadBackupStats();
+                } catch (e) {
+                    showBackupMessage('清理失败: ' + e.message, true);
+                }
+            });
+        });
+
+        // Theme management
+        function initTheme() {
+            const themeToggle = document.getElementById('themeToggle');
+            const icon = themeToggle.querySelector('i');
+
+            // Load saved theme
+            const savedTheme = localStorage.getItem('theme') || 'light';
+            if (savedTheme === 'dark') {
+                document.body.classList.add('dark');
+                icon.className = 'fa fa-sun-o text-yellow-400';
+            }
+
+            themeToggle.addEventListener('click', () => {
+                document.body.classList.toggle('dark');
+                const isDark = document.body.classList.contains('dark');
+                icon.className = isDark ? 'fa fa-sun-o text-yellow-400' : 'fa fa-moon-o text-gray-600';
+                localStorage.setItem('theme', isDark ? 'dark' : 'light');
+            });
+        }
+
+        // Initialize realtime connection
+        function initRealtime() {
+            const statusDot = document.getElementById('statusDot');
+            const statusText = document.getElementById('statusText');
+            const onlineVisitors = document.getElementById('onlineVisitors');
+
+            visited.connectRealtime({
+                connected: (data) => {
+                    statusDot.className = 'w-2 h-2 rounded-full bg-green-500 mr-2';
+                    statusText.textContent = '已连接';
+                    console.log('Realtime connected:', data);
+                },
+                stats_update: (data) => {
+                    document.getElementById('totalCount').textContent = data.total.toLocaleString();
+                    document.getElementById('uniqueCount').textContent = data.unique.toLocaleString();
+                },
+                online: (data) => {
+                    onlineVisitors.textContent = data.count.toLocaleString();
+                },
+                heartbeat: () => {
+                    // 心跳处理
+                },
+                error: (error) => {
+                    statusDot.className = 'w-2 h-2 rounded-full bg-red-500 mr-2';
+                    statusText.textContent = '连接错误';
+                    console.error('Realtime error:', error);
+
+                    // 自动重连
+                    setTimeout(() => {
+                        if (!visited.isRealtimeConnected()) {
+                            statusDot.className = 'w-2 h-2 rounded-full bg-yellow-500 mr-2';
+                            statusText.textContent = '重连中...';
+                            initRealtime();
+                        }
+                    }, 5000);
+                }
+            });
+        }
     </script>
 </body>
 </html>

@@ -1,0 +1,16 @@
+# 禁止直接访问数据目录
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(pages|daily|cooldown|cache|rate_limit|logs)/ - [F,L]
+</IfModule>
+
+# 禁止访问配置文件
+<FilesMatch "(settings|Config|Logger|Security|Cache|Storage|VisitorTracker|BadgeGenerator|GeoTracker|UserAgentParser|BackupManager|Autoloader|Auth|common)\.php$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order Allow,Deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
